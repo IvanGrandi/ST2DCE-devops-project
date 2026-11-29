@@ -1,0 +1,117 @@
+# ST2DCE DevOps project
+
+An Express API that stores items in PostgreSQL, built and operated with a full DevOps toolchain: CI/CD with GitHub Actions, containers, Kubernetes, Terraform, Prometheus, Grafana and Loki.
+
+> Work in progress. The full documentation (architecture diagram, how to deploy, how to destroy) will be added during the project.
+
+## Team
+
+- Ivan Grandi
+- Christopher Dubois
+- Antoine Cortial
+
+## Run locally
+
+Requires Node.js 22.
+
+```bash
+npm ci
+npm test
+npm start
+```
+
+The API listens on http://localhost:3000:
+
+```bash
+curl http://localhost:3000/
+curl http://localhost:3000/health
+curl http://localhost:3000/metrics
+```
+
+## Conventions
+
+Everyone uses these names, so each part of the project can be built in parallel. To change one, open a PR and tell the team.
+
+### Application and database
+
+| Item | Value |
+|---|---|
+| Application | Express API on Node.js 22, name `items-api`, port `3000` |
+| Database | PostgreSQL, image `postgres:16-alpine` (exact version pinned later) |
+| Database name and user | `items` |
+
+```sql
+CREATE TABLE IF NOT EXISTS items (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | App name and status |
+| `GET /health` | Liveness: the process is up (does not check the database) |
+| `GET /ready` | Readiness: the database answers |
+| `GET /metrics` | Prometheus metrics |
+| `GET /items`, `POST /items` | List and create items (body `{"name": "..."}`) |
+| `GET /slow`, `GET /error` | Test endpoints for the latency and error rate alerts |
+
+The app reads the database settings from `PGHOST` (`postgres`), `PGPORT` (`5432`), `PGDATABASE` (`items`), `PGUSER` (`items`) and `PGPASSWORD`. The password comes from the Secret `postgres-secret` (key `password`) and is never written in a committed file.
+
+### Image and Kubernetes
+
+| Item | Value |
+|---|---|
+| Image | `ghcr.io/ivangrandi/st2dce-devops-project`, tagged with the full commit SHA |
+| Namespaces | `dev`, `prod`, `pr-<number>` (ephemeral), `monitoring` |
+| API Deployment and Service | `items-api`, label `app: items-api`, Service port `80` named `http`, target port `3000` |
+| ConfigMap | `items-api-config` |
+| PostgreSQL | StatefulSet and Service `postgres`, label `app: postgres`, port `5432` |
+| GHCR pull secret | `ghcr-secret` |
+
+### Monitoring
+
+| Item | Value |
+|---|---|
+| Prometheus stack | Helm release `monitoring` (`kube-prometheus-stack`) in namespace `monitoring` |
+| ServiceMonitor and PrometheusRule label | `release: monitoring` |
+| Loki | Helm release `loki` in namespace `monitoring` |
+| Metrics | `http_requests_total` (`method`, `route`, `status`), `http_request_duration_seconds` (`method`, `route`) |
+
+`route` is the route pattern (`/items/:id`), never the real URL, so IDs never become labels. Unknown URLs use `route="unmatched"`.
+
+Logs are one JSON line per request on stdout, with `level` set to `error` for every 5xx:
+
+```json
+{"timestamp":"2026-12-05T10:00:00.000Z","level":"info","msg":"request completed","method":"GET","path":"/items","status":200,"duration_ms":12}
+```
+
+### Git workflow
+
+- `main`: stable version, only receives PRs from `develop`.
+- `develop`: integration branch. Every `feat/<area>-<topic>` or `fix/<topic>` branch starts from it and goes back to it through a PR.
+- Every PR needs one approval from another member. Each person pushes their own work.
+- Commit messages follow Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `ci:`, `chore:`.
+- Never commit a secret (password, token, kubeconfig). If it happens, tell the team: the secret must be changed, deleting the file is not enough.
+
+### Deployment flow
+
+| Event | Result |
+|---|---|
+| PR opened or updated | CI runs (lint, tests, Trivy) and an ephemeral environment `pr-<number>` is created |
+| PR closed | The ephemeral environment is destroyed |
+| Merge into `develop` | Image pushed with the commit SHA and deployed to `dev` |
+| Merge into `main` | Deployed to `prod` |
+
+### Repository structure
+
+| Path | Content |
+|---|---|
+| `src/`, `tests/` | API code and tests |
+| `Dockerfile`, `docker-compose.yml` | Container image and local stack |
+| `k8s/` | Kubernetes manifests (Kustomize) |
+| `.github/workflows/` | CI/CD pipelines |
+| `infra/` | Terraform: cluster, namespaces, ephemeral environments |
+| `monitoring/` | Prometheus, Grafana dashboards, Loki, alert rules |
+| `docs/` | Architecture, SLO, runbook, incident timeline, postmortem |
