@@ -101,8 +101,8 @@ Logs are one JSON line per request on stdout, with `level` set to `error` for ev
 |---|---|
 | PR opened or updated | CI runs (lint, tests, Trivy) and an ephemeral environment `pr-<number>` is created |
 | PR closed | The ephemeral environment is destroyed |
-| Merge into `develop` | Image pushed with the commit SHA and deployed to `dev` |
-| Merge into `main` | Deployed to `prod` |
+| Merge into `develop` | CI runs again (lint, tests, Trivy). No image is published |
+| Merge into `main` | Image pushed to GHCR with the commit SHA, deployed to `prod` and smoke tested |
 
 ### Repository structure
 
