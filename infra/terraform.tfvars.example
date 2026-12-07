@@ -1,0 +1,3 @@
+cluster_name = "devops"
+worker_count = 2
+namespaces   = ["dev", "prod", "monitoring"]
