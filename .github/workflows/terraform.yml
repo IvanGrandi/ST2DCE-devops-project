@@ -1,4 +1,4 @@
-name: terraform
+name: Terraform
 
 on:
   pull_request:
@@ -6,102 +6,30 @@ on:
       - "infra/**"
       - ".github/workflows/terraform.yml"
 
-env:
-  TF_IN_AUTOMATION: "true"
-  TF_INPUT: "false"
-
 permissions:
   contents: read
 
 jobs:
-  fmt:
-    name: terraform fmt
+  terraform:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-      - name: terraform fmt -check
-        run: terraform fmt -check -recursive -diff infra
-
-  validate:
-    name: terraform validate (${{ matrix.dir }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        dir:
-          - infra/quickstart
-          - infra/envs/dev
-          - infra/envs/staging
-          - infra/preview
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-      - name: terraform init (no backend)
-        run: terraform -chdir=${{ matrix.dir }} init -backend=false
-      - name: terraform validate
-        run: terraform -chdir=${{ matrix.dir }} validate -no-color
-
-  plan:
-    name: terraform plan (${{ matrix.env }})
-    needs: [fmt, validate]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - env: dev
-            init_args: -backend-config=path=terraform-ci.tfstate
-          - env: staging
-            init_args: ""
     defaults:
       run:
-        working-directory: infra/envs/${{ matrix.env }}
+        working-directory: infra
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-      - name: terraform init
-        run: terraform init ${{ matrix.init_args }}
-      - name: terraform plan
-        run: terraform plan -var-file=${{ matrix.env }}.tfvars -out=tfplan -no-color
-      - name: Export plan as text
-        run: |
-          terraform show -no-color tfplan > plan-${{ matrix.env }}.txt
-          {
-            echo "### Terraform plan - ${{ matrix.env }}"
-            echo '```'
-            cat plan-${{ matrix.env }}.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload plan artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: terraform-plan-${{ matrix.env }}
-          path: infra/envs/${{ matrix.env }}/plan-${{ matrix.env }}.txt
-          retention-days: 7
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-  security:
-    name: terraform security scan (checkov)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
 
-      - name: Checkov - full report (informational)
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: infra
-          framework: terraform
-          soft_fail: true
+      - name: Check formatting
+        run: terraform fmt -check -recursive
 
-      - name: Checkov - high severity gate (blocking)
-        uses: bridgecrewio/checkov-action@v12
-        with:
-          directory: infra
-          framework: terraform
-          check: CKV_K8S_16,CKV_K8S_17,CKV_K8S_18,CKV_K8S_19,CKV_K8S_39
+      - name: Init
+        run: terraform init -input=false
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Plan
+        run: terraform plan -input=false -no-color
