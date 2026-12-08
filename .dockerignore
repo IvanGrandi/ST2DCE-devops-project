@@ -1,18 +1,15 @@
-# Dépendances et artefacts locaux (réinstallés dans l'image)
 node_modules
 npm-debug.log*
 coverage
 
-# Git et CI
 .git
 .gitignore
 .github
 
-# Secrets : ne jamais les envoyer dans le contexte de build
+# Never send secrets to the build context
 .env
 .env.*
 
-# Tout ce qui ne sert pas à faire tourner l'API
 tests
 eslint.config.js
 docs

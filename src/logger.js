@@ -1,4 +1,4 @@
-// Logs JSON structurés sur stdout (une ligne = un objet JSON), lisibles par Loki.
+// One JSON object per line on stdout, for Loki
 function write(level, msg, fields = {}) {
   console.log(
     JSON.stringify({

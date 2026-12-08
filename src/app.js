@@ -5,13 +5,12 @@ const log = require("./logger");
 
 const app = express();
 
-// Accès à la base. Les tests peuvent le remplacer par un faux objet
-// { query: async () => ({ rows: [...] }) } sans avoir besoin de PostgreSQL.
+// Replaced by a fake in tests
 app.locals.db = db;
 
 app.use(express.json({ limit: "10kb" }));
 
-// ---------- Métriques Prometheus ----------
+// ---------- Prometheus metrics ----------
 client.collectDefaultMetrics();
 
 const httpRequests = new client.Counter({
@@ -31,7 +30,7 @@ function routeLabel(req) {
   return req.route ? req.baseUrl + req.route.path : "unmatched";
 }
 
-// ---------- Log + métriques pour chaque requête ----------
+// ---------- Request logging and metrics ----------
 app.use((req, res, next) => {
   const start = process.hrtime.bigint();
   res.on("finish", () => {
@@ -55,7 +54,7 @@ app.use((req, res, next) => {
 });
 
 // ---------- Validation ----------
-const MAX_ID = 2147483647; // limite d'une colonne SERIAL (int4)
+const MAX_ID = 2147483647; // SERIAL (int4) max
 const MAX_NAME_LENGTH = 100;
 
 function parseId(raw) {
@@ -72,18 +71,17 @@ function parseName(body) {
   return trimmed;
 }
 
-// ---------- Routes techniques ----------
+// ---------- Technical routes ----------
 app.get("/", (req, res) => {
   res.status(200).json({ name: "items-api", status: "running" });
 });
 
-// Liveness : le processus répond. Ne dépend volontairement pas de la base,
-// pour que Kubernetes ne redémarre pas les pods quand seule la base est en panne.
+// Liveness: does not check the database, so pods are not restarted when only the database is down
 app.get("/health", (req, res) => {
   res.status(200).send("OK");
 });
 
-// Readiness : le pod peut recevoir du trafic seulement si la base répond.
+// Readiness: receive traffic only if the database responds
 app.get("/ready", async (req, res) => {
   try {
     await req.app.locals.db.query("SELECT 1");
@@ -167,7 +165,7 @@ app.delete("/items/:id", async (req, res, next) => {
   }
 });
 
-// ---------- Routes de démonstration (pour les alertes latence / erreurs) ----------
+// ---------- Demo routes for latency and error alerts ----------
 app.get("/slow", (req, res) => {
   const delay = Math.random() * 2000;
   setTimeout(() => {
@@ -183,15 +181,14 @@ app.get("/error", (req, res) => {
   }
 });
 
-// ---------- 404 et erreurs ----------
+// ---------- 404 and errors ----------
 app.use((req, res) => {
   res.status(404).json({ error: "not found" });
 });
 
-// Express reconnaît un gestionnaire d'erreurs à ses 4 paramètres : "next" doit rester.
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  // Les erreurs client (ex. JSON invalide envoyé à POST /items) gardent leur code 4xx.
+  // Client errors (e.g. invalid JSON) keep their 4xx status
   const status = err.status || err.statusCode || 500;
   if (status >= 500) {
     log.error("unhandled error", {

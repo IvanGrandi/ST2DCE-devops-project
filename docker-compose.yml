@@ -1,4 +1,3 @@
-# Lancement local de l'API et de la base : docker compose up --build -d
 services:
   db:
     build: ./db
@@ -14,7 +13,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
-    # Pas de "ports" : la base n'est joignable que par l'API, sur le réseau interne.
+    # No published port: only the API can reach the database
 
   api:
     build: .
@@ -24,7 +23,6 @@ services:
         condition: service_healthy
     environment:
       PORT: 3000
-      # Variables lues automatiquement par le client PostgreSQL "pg"
       PGHOST: db
       PGPORT: 5432
       PGUSER: ${POSTGRES_USER}

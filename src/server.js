@@ -3,16 +3,14 @@ const db = require("./db");
 const log = require("./logger");
 
 const PORT = Number(process.env.PORT) || 3000;
-// Doit rester inférieur au délai de Kubernetes (terminationGracePeriodSeconds, 30 s par défaut).
+// Must stay below Kubernetes terminationGracePeriodSeconds (30 s)
 const SHUTDOWN_TIMEOUT_MS = 10000;
 
 const server = app.listen(PORT, () => {
   log.info(`server listening on port ${PORT}`, { port: PORT });
 });
 
-// Arrêt propre : Docker et Kubernetes envoient SIGTERM avant de tuer le conteneur.
-// On arrête d'accepter des connexions, on termine les requêtes en cours,
-// puis on ferme les connexions à la base.
+// Graceful shutdown: finish in-flight requests, then close the database pool
 let shuttingDown = false;
 
 function shutdown(signal) {
