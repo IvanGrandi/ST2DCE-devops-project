@@ -2,8 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    # Not develop: every change gets there through a PR that already ran CI
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new push makes the older PR run useless; never cancel on main (it deploys)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-test:
