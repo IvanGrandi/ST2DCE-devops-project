@@ -1,0 +1,109 @@
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      NAMESPACE: pr-${{ github.event.pull_request.number }}
+      IMAGE: ghcr.io/ivangrandi/st2dce-devops-project
+      TAG: ${{ github.event.pull_request.head.sha }}
+      CLUSTER: preview
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Create the environment
+        id: create
+        working-directory: infra/preview
+        run: |
+          terraform init -input=false
+          terraform workspace select -or-create "$NAMESPACE"
+          terraform apply -input=false -auto-approve -var "pr_number=$PR_NUMBER"
+          echo "Environment \`$NAMESPACE\` created by Terraform." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: No Dockerfile yet
+        if: hashFiles('Dockerfile') == ''
+        run: echo "::notice::No Dockerfile yet, so only the namespace and the Secret were created. The deployment and the smoke test start once the Dockerfile exists."
+
+      - name: Build and load the image
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          docker build -t "$IMAGE:$TAG" .
+          kind load docker-image "$IMAGE:$TAG" --name "$CLUSTER"
+
+      - name: Deploy
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          # Temporary overlay on top of dev: same manifests, PR namespace and image.
+          mkdir -p "k8s/overlays/$NAMESPACE"
+          cat > "k8s/overlays/$NAMESPACE/kustomization.yaml" <<EOF
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          namespace: $NAMESPACE
+          resources:
+            - ../dev
+          images:
+            - name: $IMAGE
+              newTag: $TAG
+          EOF
+          kubectl apply -k "k8s/overlays/$NAMESPACE"
+          kubectl -n "$NAMESPACE" annotate deployment/items-api \
+            kubernetes.io/change-cause="PR #$PR_NUMBER, commit $TAG" --overwrite
+          kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout=180s
+          kubectl -n "$NAMESPACE" rollout status deployment/items-api --timeout=180s
+
+      - name: Smoke test
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          kubectl -n "$NAMESPACE" run smoke-test --rm -i --restart=Never \
+            --image=curlimages/curl:8.17.0 --command -- sh -c '
+              set -e
+              for path in /health /ready /; do
+                echo "GET $path"
+                curl -fsS --max-time 5 "http://items-api$path"
+                echo
+              done'
+          echo "Smoke test passed on \`$IMAGE:$TAG\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the environment on failure
+        if: failure()
+        run: |
+          kubectl -n "$NAMESPACE" get all || true
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp || true
+          kubectl -n "$NAMESPACE" logs -l app=items-api --tail=50 --prefix || true
+          kubectl -n "$NAMESPACE" logs statefulset/postgres --tail=50 || true
+
+      - name: Destroy the environment
+        if: always() && steps.create.outcome != 'skipped'
+        working-directory: infra/preview
+        run: |
+          terraform destroy -input=false -auto-approve -var "pr_number=$PR_NUMBER"
+          if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::Namespace $NAMESPACE still exists after terraform destroy"
+            exit 1
+          fi
+          terraform workspace select default
+          terraform workspace delete "$NAMESPACE"
+          echo "Environment \`$NAMESPACE\` destroyed by Terraform." >> "$GITHUB_STEP_SUMMARY"
