@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/ivangrandi/st2dce-devops-project:${{ github.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Scan dependencies
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL
+          exit-code: 1
+
+      - name: Tests
+        run: npm test
+
+      - name: Build image
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t $IMAGE .
+
+      - name: Scan image
+        if: hashFiles('Dockerfile') != ''
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL
+          exit-code: 1
+          ignore-unfixed: true
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main' && hashFiles('Dockerfile') != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.ref == 'refs/heads/main' && hashFiles('Dockerfile') != ''
+        run: docker push $IMAGE
+
+  deploy:
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, kind]
+    concurrency: deploy-prod
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPO: ghcr.io/ivangrandi/st2dce-devops-project
+      NEW: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the cluster
+        run: kubectl --context kind-devops get namespace prod
+
+      - name: Create or update secrets
+        env:
+          PG_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          test -n "$PG_PASSWORD" || { echo "Repository secret POSTGRES_PASSWORD is missing"; exit 1; }
+          test -n "$GHCR_TOKEN" || { echo "Repository secret GHCR_TOKEN is missing"; exit 1; }
+          kubectl --context kind-devops -n prod create secret generic postgres-secret \
+            --from-literal=password="$PG_PASSWORD" \
+            --dry-run=client -o yaml | kubectl --context kind-devops apply -f -
+          kubectl --context kind-devops -n prod create secret docker-registry ghcr-secret \
+            --docker-server=ghcr.io --docker-username=${{ github.actor }} \
+            --docker-password="$GHCR_TOKEN" \
+            --dry-run=client -o yaml | kubectl --context kind-devops apply -f -
+
+      - name: Set image tag
+        run: |
+          cd k8s/overlays/prod
+          kustomize edit set image $REPO=$REPO:$NEW
+
+      - name: Apply manifests
+        id: apply
+        run: kubectl --context kind-devops apply -k k8s/overlays/prod
+
+      - name: Wait for rollout
+        run: |
+          kubectl --context kind-devops -n prod annotate deployment/items-api kubernetes.io/change-cause="deploy $NEW" --overwrite
+          kubectl --context kind-devops -n prod rollout status deployment/items-api --timeout=180s
+
+      - name: Smoke test
+        run: |
+          kubectl --context kind-devops -n prod port-forward svc/items-api 18080:80 &
+          PF_PID=$!
+          trap 'kill $PF_PID' EXIT
+          sleep 3
+          curl -fsS localhost:18080/health
+          curl -fsS localhost:18080/ready
+          curl -fsS -X POST localhost:18080/items -H "Content-Type: application/json" -d '{"name":"smoke-test"}'
+          curl -fsS localhost:18080/items
+
+      - name: Roll back on failure
+        if: failure() && steps.apply.outcome == 'success'
+        run: |
+          kubectl --context kind-devops -n prod rollout undo deployment/items-api
+          kubectl --context kind-devops -n prod rollout status deployment/items-api --timeout=180s
+          kubectl --context kind-devops -n prod rollout history deployment/items-api
