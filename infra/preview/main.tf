@@ -1,5 +1,12 @@
 terraform {
   required_version = ">= 1.6"
+
+  backend "kubernetes" {
+    secret_suffix = "preview"
+    namespace     = "default"
+    config_path   = "~/.kube/config"
+  }
+
   required_providers {
     kubernetes = {
       source  = "hashicorp/kubernetes"
