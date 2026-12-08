@@ -1,0 +1,154 @@
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  NAMESPACE: pr-${{ github.event.pull_request.number }}
+  IMAGE: ghcr.io/ivangrandi/st2dce-devops-project
+  TAG: ${{ github.event.pull_request.head.sha }}
+  CLUSTER: devops
+  KUBE_CONTEXT: kind-devops
+  TF_VAR_pr_number: ${{ github.event.pull_request.number }}
+  TF_VAR_kube_context: kind-devops
+  TF_IN_AUTOMATION: "true"
+  MSYS_NO_PATHCONV: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, kind]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Check the cluster
+        run: kubectl --context "$KUBE_CONTEXT" get nodes
+
+      - name: Create or update the environment
+        working-directory: infra/preview
+        run: |
+          terraform init -input=false -backend-config="config_context=$KUBE_CONTEXT"
+          terraform workspace select -or-create "$NAMESPACE"
+          terraform plan -input=false -out=preview.tfplan
+          terraform apply -input=false preview.tfplan
+
+      - name: No Dockerfile yet
+        if: hashFiles('Dockerfile') == ''
+        run: echo "::notice::No Dockerfile yet, so only the namespace and the Secret were created. The deployment and the smoke test start once the Dockerfile exists."
+
+      - name: Build and load the image
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          docker build --label "preview-pr=$PR_NUMBER" -t "$IMAGE:$TAG" .
+          kind load docker-image "$IMAGE:$TAG" --name "$CLUSTER"
+
+      - name: Deploy
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          mkdir -p "k8s/overlays/$NAMESPACE"
+          cat > "k8s/overlays/$NAMESPACE/kustomization.yaml" <<EOF
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          namespace: $NAMESPACE
+          resources:
+            - ../dev
+          images:
+            - name: $IMAGE
+              newTag: $TAG
+          EOF
+          kubectl --context "$KUBE_CONTEXT" apply -k "k8s/overlays/$NAMESPACE"
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" annotate deployment/items-api \
+            kubernetes.io/change-cause="PR #$PR_NUMBER, commit $TAG" --overwrite
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" rollout status statefulset/postgres --timeout=180s
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" rollout status deployment/items-api --timeout=180s
+
+      - name: Smoke test
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" run smoke-test --rm -i --restart=Never \
+            --image=curlimages/curl:8.17.0 --command -- sh -c '
+              set -e
+              for path in /health /ready /; do
+                echo "GET $path"
+                curl -fsS --max-time 5 "http://items-api$path"
+                echo
+              done
+              echo "POST /items"
+              curl -fsS --max-time 5 -X POST -H "Content-Type: application/json" \
+                -d "{\"name\":\"smoke-test\"}" http://items-api/items
+              echo
+              echo "GET /items"
+              curl -fsS --max-time 5 http://items-api/items
+              echo'
+
+      - name: Summary
+        run: |
+          {
+            echo "Environment \`$NAMESPACE\` is up until the PR is closed."
+            echo ""
+            echo "\`kubectl --context $KUBE_CONTEXT -n $NAMESPACE port-forward svc/items-api 8080:80\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the environment on failure
+        if: failure()
+        run: |
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" get all || true
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" get events --sort-by=.lastTimestamp || true
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" logs -l app=items-api --tail=50 --prefix || true
+          kubectl --context "$KUBE_CONTEXT" -n "$NAMESPACE" logs statefulset/postgres --tail=50 || true
+
+  destroy:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, kind]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Destroy the environment
+        working-directory: infra/preview
+        run: |
+          terraform init -input=false -backend-config="config_context=$KUBE_CONTEXT"
+          if ! terraform workspace select "$NAMESPACE"; then
+            echo "::notice::No environment $NAMESPACE to destroy."
+            exit 0
+          fi
+          terraform destroy -input=false -auto-approve
+          if kubectl --context "$KUBE_CONTEXT" get namespace "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::Namespace $NAMESPACE still exists after terraform destroy"
+            exit 1
+          fi
+          terraform workspace select default
+          terraform workspace delete "$NAMESPACE"
+          echo "Environment \`$NAMESPACE\` destroyed by Terraform." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the PR images from the runner
+        if: always()
+        run: docker image prune -af --filter "label=preview-pr=$PR_NUMBER"

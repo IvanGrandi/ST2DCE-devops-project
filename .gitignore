@@ -12,6 +12,8 @@ coverage/
 # Kubernetes secrets created locally (never commit real values)
 *.secret.yaml
 kubeconfig*
+# Temporary overlays generated for the preview environments
+k8s/overlays/pr-*/
 
 # Terraform
 *.tfstate
