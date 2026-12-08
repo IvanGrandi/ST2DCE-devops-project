@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: items-api-config
+  labels:
+    app: items-api
+data:
+  PORT: "3000"
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: items
+  PGUSER: items
