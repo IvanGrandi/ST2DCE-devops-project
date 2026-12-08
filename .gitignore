@@ -7,6 +7,7 @@ coverage/
 # Environment files (secrets)
 .env
 .env.*
+!.env.example
 
 # Kubernetes secrets created locally (never commit real values)
 *.secret.yaml

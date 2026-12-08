@@ -1,0 +1,23 @@
+node_modules
+npm-debug.log*
+coverage
+
+.git
+.gitignore
+.github
+
+# Never send secrets to the build context
+.env
+.env.*
+
+tests
+eslint.config.js
+docs
+infra
+k8s
+monitoring
+db
+*.md
+Dockerfile*
+.dockerignore
+docker-compose*.yml
