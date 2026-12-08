@@ -19,6 +19,37 @@ describe("GET /health", () => {
   });
 });
 
+describe("GET /ready", () => {
+  const realDb = app.locals.db;
+  afterEach(() => {
+    app.locals.db = realDb;
+  });
+
+  it("creates the schema, then answers 200", async () => {
+    const fakeDb = {
+      ensureSchema: jest.fn().mockResolvedValue(),
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    app.locals.db = fakeDb;
+
+    const res = await request(app).get("/ready");
+
+    expect(res.statusCode).toBe(200);
+    expect(fakeDb.ensureSchema).toHaveBeenCalled();
+  });
+
+  it("answers 503 when the database is down", async () => {
+    app.locals.db = {
+      ensureSchema: jest.fn().mockRejectedValue(new Error("connection refused")),
+      query: jest.fn(),
+    };
+
+    const res = await request(app).get("/ready");
+
+    expect(res.statusCode).toBe(503);
+  });
+});
+
 describe("GET /metrics", () => {
   it("exposes the request metrics", async () => {
     await request(app).get("/health");
