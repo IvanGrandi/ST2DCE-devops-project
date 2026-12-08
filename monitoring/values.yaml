@@ -16,7 +16,6 @@ prometheus:
       requests: { cpu: 200m, memory: 512Mi }
       limits: { memory: 1Gi }
 
-# kind does not expose these components: their targets would be DOWN and fire false alerts
 kubeEtcd: { enabled: false }
 kubeControllerManager: { enabled: false }
 kubeScheduler: { enabled: false }
