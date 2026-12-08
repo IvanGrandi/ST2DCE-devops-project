@@ -5,8 +5,8 @@ node_modules/
 coverage/
 
 # Environment files (secrets)
-# .env
-# .env.*
+ .env
+ .env.*
 
 # Kubernetes secrets created locally (never commit real values)
 *.secret.yaml
