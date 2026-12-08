@@ -93,7 +93,14 @@ jobs:
                 echo "GET $path"
                 curl -fsS --max-time 5 "http://items-api$path"
                 echo
-              done'
+              done
+              echo "POST /items"
+              curl -fsS --max-time 5 -X POST -H "Content-Type: application/json" \
+                -d "{\"name\":\"smoke-test\"}" http://items-api/items
+              echo
+              echo "GET /items"
+              curl -fsS --max-time 5 http://items-api/items
+              echo'
 
       - name: Summary
         run: |
