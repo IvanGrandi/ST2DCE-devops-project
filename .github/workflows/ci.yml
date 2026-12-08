@@ -69,42 +69,39 @@ jobs:
   deploy:
     needs: build-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, kind]
+    concurrency: deploy-prod
     permissions:
       contents: read
       packages: read
+    defaults:
+      run:
+        shell: bash
     env:
       REPO: ghcr.io/ivangrandi/st2dce-devops-project
       NEW: ${{ github.sha }}
-      OLD: ${{ github.event.before }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create kind cluster
-        uses: helm/kind-action@v1
-
-      - name: Create namespace and secrets
+      - name: Use the Terraform cluster
         run: |
-          kubectl create namespace prod
+          kubectl config use-context kind-devops
+          kubectl get namespace prod
+
+      - name: Create or update secrets
+        env:
+          PG_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          kubectl -n prod create secret generic postgres-secret \
+            --from-literal=password="$PG_PASSWORD" \
+            --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n prod create secret docker-registry ghcr-secret \
             --docker-server=ghcr.io --docker-username=${{ github.actor }} \
-            --docker-password=${{ secrets.GITHUB_TOKEN }}
-          kubectl -n prod create secret generic postgres-secret \
-            --from-literal=password="$(openssl rand -hex 16)"
+            --docker-password=${{ secrets.GITHUB_TOKEN }} \
+            --dry-run=client -o yaml | kubectl apply -f -
 
-      - name: Deploy previous version
-        run: |
-          echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-          if docker manifest inspect $REPO:$OLD > /dev/null 2>&1; then
-            cd k8s/overlays/prod
-            kustomize edit set image $REPO=$REPO:$OLD
-            kubectl apply -k .
-            kubectl -n prod rollout status deployment/items-api --timeout=180s || echo "Previous version is not healthy, deploying the new one anyway"
-          else
-            echo "No previous image, first deployment"
-          fi
-
-      - name: Deploy new version
+      - name: Deploy
+        id: deploy
         run: |
           cd k8s/overlays/prod
           kustomize edit set image $REPO=$REPO:$NEW
@@ -113,16 +110,19 @@ jobs:
           kubectl -n prod rollout status deployment/items-api --timeout=180s
 
       - name: Smoke test
+        id: smoke
         run: |
-          kubectl -n prod port-forward svc/items-api 8080:80 &
+          kubectl -n prod port-forward svc/items-api 18080:80 &
+          PF_PID=$!
+          trap 'kill $PF_PID' EXIT
           sleep 3
-          curl -fsS localhost:8080/health
-          curl -fsS localhost:8080/ready
-          curl -fsS -X POST localhost:8080/items -H "Content-Type: application/json" -d '{"name":"smoke-test"}'
-          curl -fsS localhost:8080/items
+          curl -fsS localhost:18080/health
+          curl -fsS localhost:18080/ready
+          curl -fsS -X POST localhost:18080/items -H "Content-Type: application/json" -d '{"name":"smoke-test"}'
+          curl -fsS localhost:18080/items
 
       - name: Roll back on failure
-        if: failure()
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
         run: |
           kubectl -n prod rollout undo deployment/items-api
           kubectl -n prod rollout status deployment/items-api --timeout=180s
