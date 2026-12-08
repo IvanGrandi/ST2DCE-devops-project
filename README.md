@@ -12,11 +12,14 @@ An Express API that stores items in PostgreSQL, built and operated with a full D
 
 ## Run locally
 
+### With Node.js (API only)
+
 Requires Node.js 22.
 
 ```bash
 npm ci
-npm test
+npx eslint .
+npm test                      # does not need the database
 npm start
 ```
 
@@ -26,6 +29,36 @@ The API listens on http://localhost:3000:
 curl http://localhost:3000/
 curl http://localhost:3000/health
 curl http://localhost:3000/metrics
+```
+
+### With Docker Compose (API + PostgreSQL)
+
+Requires Docker. Create `.env` from the template and set a password (the file is gitignored):
+
+```bash
+cp .env.example .env          # then set POSTGRES_PASSWORD
+docker compose up --build -d
+docker compose ps             # api and db must be "healthy"
+```
+
+Check the API:
+
+```bash
+curl localhost:3000/health    # OK
+curl localhost:3000/ready     # READY (the database answers)
+curl localhost:3000/items     # items as JSON
+curl -X POST localhost:3000/items -H "Content-Type: application/json" -d '{"name":"pen"}'
+curl localhost:3000/metrics   # Prometheus metrics
+```
+
+Useful commands:
+
+```bash
+docker compose logs -f api                      # follow the API's JSON logs
+docker compose exec db psql -U items -d items   # SQL console
+docker compose up --build -d                    # rebuild after a code change
+docker compose down                             # stop (data is kept)
+docker compose down -v                          # stop and delete the database
 ```
 
 ## Conventions
@@ -161,3 +194,34 @@ cd ../..
 rm -rf k8s/overlays/$NS
 docker image prune -af --filter label=preview-pr=$PR
 ```
+
+## Monitoring
+
+Prometheus, Grafana and Alertmanager come from the Helm chart `kube-prometheus-stack`, pinned to version `94.5.0` so a rebuild installs the same thing. Prometheus scrapes the `items-api` pods in `dev` and `prod` through `monitoring/servicemonitor.yaml`. The Grafana dashboard `Items API` lives in `monitoring/dashboards/` and is loaded automatically from a ConfigMap, so a fresh install needs no manual import.
+
+From the repository root (needs the `devops` cluster from `infra/`, Helm and kubectl):
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+
+# Grafana admin login, generated and kept only in the cluster (must exist before the install)
+kubectl -n monitoring create secret generic grafana-admin \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password="$(openssl rand -base64 24)"
+
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+  -n monitoring -f monitoring/values.yaml --version 94.5.0 --wait --timeout 10m
+kubectl apply -f monitoring/servicemonitor.yaml
+kubectl apply -k monitoring/dashboards
+```
+
+Open the UIs:
+
+```bash
+kubectl -n monitoring port-forward svc/monitoring-grafana 3001:80                      # Grafana: http://localhost:3001
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 # Prometheus: http://localhost:9090
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d   # Grafana password
+```
+
+To remove the stack: `helm uninstall monitoring -n monitoring`. The ServiceMonitor, the dashboard ConfigMap and the `grafana-admin` Secret are not part of the release and stay until the cluster is destroyed.
