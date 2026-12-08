@@ -115,3 +115,49 @@ Logs are one JSON line per request on stdout, with `level` set to `error` for ev
 | `infra/` | Terraform: cluster, namespaces, ephemeral environments |
 | `monitoring/` | Prometheus, Grafana dashboards, Loki, alert rules |
 | `docs/` | Architecture, SLO, runbook, incident timeline, postmortem |
+
+## Preview environment per pull request
+
+`.github/workflows/preview.yml` runs on the self-hosted runner. When a PR is opened or updated, it creates the namespace `pr-<number>` and its `postgres-secret` with Terraform (`infra/preview`, one workspace per PR), deploys the PR image and runs a smoke test. When the PR is closed, it destroys the environment. The Terraform state is a Secret in the cluster (`tfstate-pr-<number>-preview` in `default`), so an environment created by the workflow can be destroyed by hand, and the other way round.
+
+To do the same by hand from the repository root (needs the `devops` cluster from `infra/`, Terraform, Docker, kind and kubectl):
+
+```bash
+PR=42
+NS=pr-$PR
+IMAGE=ghcr.io/ivangrandi/st2dce-devops-project
+TAG=$(git rev-parse HEAD)
+
+# Create: namespace and Secret, image, deployment
+cd infra/preview
+terraform init -backend-config="config_context=kind-devops"
+terraform workspace select -or-create $NS
+terraform apply -var pr_number=$PR -var kube_context=kind-devops
+cd ../..
+docker build --label preview-pr=$PR -t $IMAGE:$TAG .
+kind load docker-image $IMAGE:$TAG --name devops
+mkdir -p k8s/overlays/$NS
+cat > k8s/overlays/$NS/kustomization.yaml <<EOF
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: $NS
+resources:
+  - ../dev
+images:
+  - name: $IMAGE
+    newTag: $TAG
+EOF
+kubectl --context kind-devops apply -k k8s/overlays/$NS
+kubectl --context kind-devops -n $NS rollout status deployment/items-api --timeout=180s
+kubectl --context kind-devops -n $NS port-forward svc/items-api 8080:80
+
+# Destroy: deleting the namespace removes everything in it, volume included
+cd infra/preview
+terraform workspace select $NS
+terraform destroy -var pr_number=$PR -var kube_context=kind-devops
+terraform workspace select default
+terraform workspace delete $NS
+cd ../..
+rm -rf k8s/overlays/$NS
+docker image prune -af --filter label=preview-pr=$PR
+```
