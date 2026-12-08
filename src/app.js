@@ -81,9 +81,11 @@ app.get("/health", (req, res) => {
   res.status(200).send("OK");
 });
 
-// Readiness: receive traffic only if the database responds
+// Readiness: receive traffic only if the database responds and the table exists.
+// Done here, not at startup, because the probe retries until Postgres is up.
 app.get("/ready", async (req, res) => {
   try {
+    await req.app.locals.db.ensureSchema();
     await req.app.locals.db.query("SELECT 1");
     res.status(200).send("READY");
   } catch (err) {
