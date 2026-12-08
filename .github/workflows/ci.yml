@@ -128,6 +128,12 @@ jobs:
       - name: Roll back on failure
         if: failure() && steps.apply.outcome == 'success'
         run: |
+          # First deploy: no older revision to go back to, the job stays failed anyway
+          REVISIONS=$(kubectl --context kind-devops -n prod rollout history deployment/items-api | grep -cE '^[0-9]+')
+          if [ "$REVISIONS" -le 1 ]; then
+            echo "::warning::First deploy, nothing to roll back to"
+            exit 0
+          fi
           kubectl --context kind-devops -n prod rollout undo deployment/items-api
           kubectl --context kind-devops -n prod rollout status deployment/items-api --timeout=180s
           kubectl --context kind-devops -n prod rollout history deployment/items-api
