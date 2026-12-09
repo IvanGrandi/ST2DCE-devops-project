@@ -1,0 +1,49 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: items-api-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: items-api
+      rules:
+        # 5% errors burns the 1% budget 5 times too fast: it would be gone in 6 days (docs/slo.md)
+        - alert: ItemsApiHighErrorRate
+          expr: |
+            sum by (namespace) (rate(http_requests_total{job="items-api",namespace=~"dev|prod",route!~"/health|/ready|/metrics",status=~"5.."}[5m]))
+              /
+            sum by (namespace) (rate(http_requests_total{job="items-api",namespace=~"dev|prod",route!~"/health|/ready|/metrics"}[5m]))
+              > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "items-api in {{ $labels.namespace }}: {{ $value | humanizePercentage }} of requests fail with 5xx"
+            description: "More than 5% of requests returned a 5xx status for 5 minutes. SLO: 99% of requests succeed over 30 days."
+            runbook_url: "https://github.com/IvanGrandi/ST2DCE-devops-project/blob/main/docs/runbook.md#itemsapihigherrorrate"
+
+        - alert: ItemsApiHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, le) (rate(http_request_duration_seconds_bucket{job="items-api",namespace=~"dev|prod",route!~"/health|/ready|/metrics"}[5m]))
+            ) > 0.3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "items-api in {{ $labels.namespace }}: p95 latency is {{ $value | humanizeDuration }}"
+            description: "The 95th percentile latency stayed above 300 ms for 5 minutes. SLO: 95% of requests answer in under 300 ms."
+            runbook_url: "https://github.com/IvanGrandi/ST2DCE-devops-project/blob/main/docs/runbook.md#itemsapihighlatency"
+
+        # No ready pod: requests never reach the app, so the two alerts above cannot see them
+        - alert: ItemsApiUnavailable
+          expr: kube_deployment_status_replicas_available{deployment="items-api",namespace=~"dev|prod"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "items-api in {{ $labels.namespace }} has no ready pod"
+            description: "No items-api pod has been ready for 2 minutes. Readiness checks the database, so a database outage also triggers this alert."
+            runbook_url: "https://github.com/IvanGrandi/ST2DCE-devops-project/blob/main/docs/runbook.md#itemsapiunavailable"
