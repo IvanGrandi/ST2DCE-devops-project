@@ -9,7 +9,6 @@ spec:
   groups:
     - name: items-api
       rules:
-        # 5% errors burns the 1% budget 5 times too fast: it would be gone in 6 days (docs/slo.md)
         - alert: ItemsApiHighErrorRate
           expr: |
             sum by (namespace) (rate(http_requests_total{job="items-api",namespace=~"dev|prod",route!~"/health|/ready|/metrics",status=~"5.."}[5m]))
@@ -37,7 +36,6 @@ spec:
             description: "The 95th percentile latency stayed above 300 ms for 5 minutes. SLO: 95% of requests answer in under 300 ms."
             runbook_url: "https://github.com/IvanGrandi/ST2DCE-devops-project/blob/main/docs/runbook.md#itemsapihighlatency"
 
-        # No ready pod: requests never reach the app, so the two alerts above cannot see them
         - alert: ItemsApiUnavailable
           expr: kube_deployment_status_replicas_available{deployment="items-api",namespace=~"dev|prod"} == 0
           for: 2m
