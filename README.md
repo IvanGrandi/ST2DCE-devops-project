@@ -213,6 +213,7 @@ kubectl -n monitoring create secret generic grafana-admin \
 helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
   -n monitoring -f monitoring/values.yaml --version 94.5.0 --wait --timeout 10m
 kubectl apply -f monitoring/servicemonitor.yaml
+kubectl apply -f monitoring/alerts.yaml
 kubectl apply -k monitoring/dashboards
 ```
 
@@ -224,4 +225,4 @@ kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 909
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d   # Grafana password
 ```
 
-To remove the stack: `helm uninstall monitoring -n monitoring`. The ServiceMonitor, the dashboard ConfigMap and the `grafana-admin` Secret are not part of the release and stay until the cluster is destroyed.
+To remove the stack: `helm uninstall monitoring -n monitoring`. The ServiceMonitor, the PrometheusRule, the dashboard ConfigMap and the `grafana-admin` Secret are not part of the release and stay until the cluster is destroyed.
