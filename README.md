@@ -61,6 +61,67 @@ docker compose down                             # stop (data is kept)
 docker compose down -v                          # stop and delete the database
 ```
 
+## Run on Kubernetes
+
+Requires Docker, kind, Terraform, kubectl and Helm. Commands run from the repository root.
+
+### Create the cluster
+
+Terraform creates the kind cluster `devops` (1 control plane, 1 worker by default) and the namespaces `dev`, `prod` and `monitoring`. The state is local and gitignored: the cluster only exists on this machine.
+
+```bash
+cd infra
+terraform init
+terraform apply                       # writes the context kind-devops to ~/.kube/config
+cd ..
+kubectl config use-context kind-devops
+kubectl get nodes                     # all nodes Ready
+```
+
+To change the defaults, copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` and edit it.
+
+### Deploy the app to `dev` by hand
+
+The `dev` overlay uses the image tag `local`, so the image is built here and loaded into kind instead of pulled from GHCR. The database password lives only in the Secret `postgres-secret`, created by command and never committed:
+
+```bash
+docker build -t ghcr.io/ivangrandi/st2dce-devops-project:local .
+kind load docker-image ghcr.io/ivangrandi/st2dce-devops-project:local --name devops
+
+kubectl -n dev create secret generic postgres-secret \
+  --from-literal=password="$(openssl rand -base64 24)"
+
+kubectl apply -k k8s/overlays/dev
+kubectl -n dev rollout status deployment/items-api --timeout=180s
+kubectl -n dev get pods                # 2 items-api pods and postgres-0 Running
+```
+
+The warning about the missing `ghcr-secret` is expected in `dev`: the image is already in the cluster. Check the API:
+
+```bash
+kubectl -n dev port-forward svc/items-api 8080:80
+curl localhost:8080/ready             # READY
+curl localhost:8080/items
+```
+
+After a code change, rebuild, load the image again and run `kubectl -n dev rollout restart deployment/items-api`.
+
+### Deploy to `prod`
+
+`prod` is deployed by the pipeline only: every merge into `main` runs the `deploy` job on the self-hosted runner (label `kind`), which creates `postgres-secret` and `ghcr-secret` from the repository secrets `POSTGRES_PASSWORD` and `GHCR_TOKEN`, sets the image to the commit SHA, waits for the rollout, runs a smoke test and rolls back if it fails. Each revision records its commit:
+
+```bash
+kubectl -n prod rollout history deployment/items-api   # CHANGE-CAUSE: deploy <sha>
+```
+
+### Destroy
+
+```bash
+cd infra
+terraform destroy                     # deletes the cluster and everything in it
+cd ..
+```
+
 ## Conventions
 
 Everyone uses these names, so each part of the project can be built in parallel. To change one, open a PR and tell the team.
