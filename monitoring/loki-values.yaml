@@ -1,0 +1,64 @@
+# Loki for the logs of the application namespaces. Install: see "Logs" in README.md.
+#
+# Chart: grafana-community/loki 21.6.7. The OSS Loki chart moved from grafana/ to
+# grafana-community/ in March 2026. Since chart 20 it rejects unknown values
+# ("additional properties ... not allowed"), so check a key exists before adding it.
+
+# One pod runs every Loki component (formerly called SingleBinary)
+deploymentMode: Monolithic
+
+loki:
+  # One team, one tenant: Grafana and Alloy need no X-Scope-OrgID header
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: filesystem
+  # Keep 2 days of logs, like Prometheus (retention: 2d in values.yaml)
+  limits_config:
+    retention_period: 48h
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  persistence:
+    enabled: true
+    size: 5Gi
+
+# Zero out the components of the other deployment modes
+backend: { replicas: 0 }
+read: { replicas: 0 }
+write: { replicas: 0 }
+ingester: { replicas: 0 }
+querier: { replicas: 0 }
+queryFrontend: { replicas: 0 }
+queryScheduler: { replicas: 0 }
+distributor: { replicas: 0 }
+compactor: { replicas: 0 }
+indexGateway: { replicas: 0 }
+bloomPlanner: { replicas: 0 }
+bloomBuilder: { replicas: 0 }
+bloomGateway: { replicas: 0 }
+
+# Small cluster: no memcached caches (the chunks cache alone requests about 10 GiB
+# of memory by default), no nginx gateway (Grafana and Alloy use the "loki" Service
+# on port 3100 directly) and no canary (a pod per node that writes test logs).
+chunksCache: { enabled: false }
+resultsCache: { enabled: false }
+gateway: { enabled: false }
+lokiCanary: { enabled: false }
+test: { enabled : false }
