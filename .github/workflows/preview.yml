@@ -95,8 +95,10 @@ jobs:
                 echo
               done
               echo "POST /items"
-              curl -fsS --max-time 5 -X POST -H "Content-Type: application/json" \
-                -d "{\"name\":\"smoke-test\"}" http://items-api/items
+              ID=$(curl -fsS --max-time 5 -X POST -H "Content-Type: application/json" \
+                -d "{\"name\":\"smoke-test\"}" http://items-api/items | sed -E "s/.*\"id\":([0-9]+).*/\1/")
+              echo "GET /items/$ID"
+              curl -fsS --max-time 5 "http://items-api/items/$ID"
               echo
               echo "GET /items"
               curl -fsS --max-time 5 http://items-api/items

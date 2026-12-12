@@ -128,7 +128,8 @@ jobs:
           sleep 3
           curl -fsS localhost:18080/health
           curl -fsS localhost:18080/ready
-          curl -fsS -X POST localhost:18080/items -H "Content-Type: application/json" -d '{"name":"smoke-test"}'
+          ID=$(curl -fsS -X POST localhost:18080/items -H "Content-Type: application/json" -d '{"name":"smoke-test"}' | sed -E 's/.*"id":([0-9]+).*/\1/')
+          curl -fsS localhost:18080/items/$ID
           curl -fsS localhost:18080/items
 
       - name: Roll back on failure
