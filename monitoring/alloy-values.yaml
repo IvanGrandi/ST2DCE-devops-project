@@ -1,0 +1,63 @@
+# Grafana Alloy collects the logs of the application pods and pushes them to Loki.
+# Install: see "Logs" in README.md. Chart: grafana/alloy 1.16.1 (Alloy v1.22).
+# Alloy replaces Promtail, which reached end of life on 2 March 2026.
+
+controller:
+  # loki.source.kubernetes reads the logs through the Kubernetes API, so one pod
+  # covers the whole cluster: no DaemonSet, no root user, no access to the nodes' disks.
+  type: deployment
+  replicas: 1
+
+alloy:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  configMap:
+    create: true
+    content: |
+      // 1. Find the pods of the cluster through the Kubernetes API.
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      // 2. Keep the application namespaces and turn Kubernetes metadata into Loki labels.
+      //    Only low-cardinality labels: the JSON fields of the logs (level, status, path...)
+      //    are read at query time with "| json".
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          regex         = "dev|prod|pr-[0-9]+"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+      }
+
+      // 3. Follow the logs of every container of these pods.
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // 4. Push them to Loki (Service "loki" of the Helm release "loki").
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+        }
+      }

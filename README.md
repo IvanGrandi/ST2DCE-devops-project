@@ -19,7 +19,7 @@ Requires Node.js 22.
 ```bash
 npm ci
 npx eslint .
-npm test                      # does not need the database
+npm test
 npm start
 ```
 
@@ -36,34 +36,34 @@ curl http://localhost:3000/metrics
 Requires Docker. Create `.env` from the template and set a password (the file is gitignored):
 
 ```bash
-cp .env.example .env          # then set POSTGRES_PASSWORD
+cp .env.example .env
 docker compose up --build -d
-docker compose ps             # api and db must be "healthy"
+docker compose ps
 ```
 
 Check the API:
 
 ```bash
-curl localhost:3000/health    # OK
-curl localhost:3000/ready     # READY (the database answers)
-curl localhost:3000/items     # items as JSON
+curl localhost:3000/health
+curl localhost:3000/ready
+curl localhost:3000/items
 curl -X POST localhost:3000/items -H "Content-Type: application/json" -d '{"name":"pen"}'
-curl localhost:3000/metrics   # Prometheus metrics
+curl localhost:3000/metrics
 ```
 
 Useful commands:
 
 ```bash
-docker compose logs -f api                      # follow the API's JSON logs
-docker compose exec db psql -U items -d items   # SQL console
-docker compose up --build -d                    # rebuild after a code change
-docker compose down                             # stop (data is kept)
-docker compose down -v                          # stop and delete the database
+docker compose logs -f api
+docker compose exec db psql -U items -d items
+docker compose up --build -d
+docker compose down
+docker compose down -v
 ```
 
 ## Run on Kubernetes
 
-Requires Docker, kind, Terraform, kubectl and Helm. Commands run from the repository root.
+Requires Docker, kind, Terraform, kubectl and Helm. Commands run from the repository root. They are bash commands: on Windows, run them in Git Bash, not PowerShell.
 
 ### Create the cluster
 
@@ -72,10 +72,10 @@ Terraform creates the kind cluster `devops` (1 control plane, 1 worker by defaul
 ```bash
 cd infra
 terraform init
-terraform apply                       # writes the context kind-devops to ~/.kube/config
+terraform apply
 cd ..
 kubectl config use-context kind-devops
-kubectl get nodes                     # all nodes Ready
+kubectl get nodes
 ```
 
 To change the defaults, copy `infra/terraform.tfvars.example` to `infra/terraform.tfvars` and edit it.
@@ -88,19 +88,28 @@ The `dev` overlay uses the image tag `local`, so the image is built here and loa
 docker build -t ghcr.io/ivangrandi/st2dce-devops-project:local .
 kind load docker-image ghcr.io/ivangrandi/st2dce-devops-project:local --name devops
 
-kubectl -n dev create secret generic postgres-secret \
-  --from-literal=password="$(openssl rand -base64 24)"
+PG_PASSWORD=$(openssl rand -base64 24) && \
+  kubectl -n dev create secret generic postgres-secret --from-literal=password="$PG_PASSWORD"
 
 kubectl apply -k k8s/overlays/dev
 kubectl -n dev rollout status deployment/items-api --timeout=180s
-kubectl -n dev get pods                # 2 items-api pods and postgres-0 Running
+kubectl -n dev get pods
+```
+
+Create the Secret only once, before the first `apply`: PostgreSQL saves the password in its volume the first time it starts and ignores later changes, so a new Secret makes the API fail with `password authentication failed`. To change the password, delete the volume too, then restart the pods:
+
+```bash
+kubectl -n dev delete statefulset postgres
+kubectl -n dev delete pvc data-postgres-0
+kubectl apply -k k8s/overlays/dev
+kubectl -n dev rollout restart deployment/items-api
 ```
 
 The warning about the missing `ghcr-secret` is expected in `dev`: the image is already in the cluster. Check the API:
 
 ```bash
 kubectl -n dev port-forward svc/items-api 8080:80
-curl localhost:8080/ready             # READY
+curl localhost:8080/ready
 curl localhost:8080/items
 ```
 
@@ -111,14 +120,14 @@ After a code change, rebuild, load the image again and run `kubectl -n dev rollo
 `prod` is deployed by the pipeline only: every merge into `main` runs the `deploy` job on the self-hosted runner (label `kind`), which creates `postgres-secret` and `ghcr-secret` from the repository secrets `POSTGRES_PASSWORD` and `GHCR_TOKEN`, sets the image to the commit SHA, waits for the rollout, runs a smoke test and rolls back if it fails. Each revision records its commit:
 
 ```bash
-kubectl -n prod rollout history deployment/items-api   # CHANGE-CAUSE: deploy <sha>
+kubectl -n prod rollout history deployment/items-api
 ```
 
 ### Destroy
 
 ```bash
 cd infra
-terraform destroy                     # deletes the cluster and everything in it
+terraform destroy
 cd ..
 ```
 
@@ -171,6 +180,7 @@ The app reads the database settings from `PGHOST` (`postgres`), `PGPORT` (`5432`
 | Prometheus stack | Helm release `monitoring` (`kube-prometheus-stack`) in namespace `monitoring` |
 | ServiceMonitor and PrometheusRule label | `release: monitoring` |
 | Loki | Helm release `loki` in namespace `monitoring` |
+| Log collector | Helm release `alloy` (Grafana Alloy) in namespace `monitoring` |
 | Metrics | `http_requests_total` (`method`, `route`, `status`), `http_request_duration_seconds` (`method`, `route`) |
 
 `route` is the route pattern (`/items/:id`), never the real URL, so IDs never become labels. Unknown URLs use `route="unmatched"`.
@@ -258,7 +268,7 @@ docker image prune -af --filter label=preview-pr=$PR
 
 ## Monitoring
 
-Prometheus, Grafana and Alertmanager come from the Helm chart `kube-prometheus-stack`, pinned to version `94.5.0` so a rebuild installs the same thing. Prometheus scrapes the `items-api` pods in `dev` and `prod` through `monitoring/servicemonitor.yaml`. The Grafana dashboard `Items API` lives in `monitoring/dashboards/` and is loaded automatically from a ConfigMap, so a fresh install needs no manual import.
+Prometheus, Grafana and Alertmanager come from the Helm chart `kube-prometheus-stack`, pinned to version `94.5.0` so a rebuild installs the same thing. Prometheus scrapes the `items-api` pods in `dev` and `prod` through `monitoring/servicemonitor.yaml`. The Grafana dashboard `Items API` lives in `monitoring/dashboards/` and is loaded automatically from a ConfigMap, so a fresh install needs no manual import. Grafana also gets a `Loki` data source for the logs (see [Logs](#logs)).
 
 From the repository root (needs the `devops` cluster from `infra/`, Helm and kubectl):
 
@@ -281,9 +291,38 @@ kubectl apply -k monitoring/dashboards
 Open the UIs:
 
 ```bash
-kubectl -n monitoring port-forward svc/monitoring-grafana 3001:80                      # Grafana: http://localhost:3001
-kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 # Prometheus: http://localhost:9090
-kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d   # Grafana password
+kubectl -n monitoring port-forward svc/monitoring-grafana 3001:80
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
 ```
 
 To remove the stack: `helm uninstall monitoring -n monitoring`. The ServiceMonitor, the PrometheusRule, the dashboard ConfigMap and the `grafana-admin` Secret are not part of the release and stay until the cluster is destroyed.
+
+## Logs
+
+Grafana Alloy reads the logs of the pods in `dev`, `prod` and `pr-<number>` through the Kubernetes API and pushes them to Loki. Loki runs as a single pod and keeps 48 hours of logs. Grafana reads them through the `Loki` data source declared in `monitoring/values.yaml`, so install the monitoring stack first. The LogQL queries and how to make each one return results are in [docs/logging.md](docs/logging.md).
+
+The Loki chart comes from the `grafana-community` repository, where the open source chart moved in March 2026. Since its version 20 it rejects unknown values, so a misspelt key fails the install. Alloy replaces Promtail, which reached end of life in March 2026.
+
+From the repository root, after the monitoring stack (needs the `devops` cluster from `infra/`, Helm and kubectl):
+
+```bash
+helm repo add grafana-community https://grafana-community.github.io/helm-charts
+helm repo add grafana https://grafana.github.io/helm-charts
+helm repo update
+
+helm upgrade --install loki grafana-community/loki \
+  -n monitoring -f monitoring/loki-values.yaml --version 21.6.7 --wait --timeout 10m
+helm upgrade --install alloy grafana/alloy \
+  -n monitoring -f monitoring/alloy-values.yaml --version 1.16.1 --wait --timeout 5m
+```
+
+If the monitoring stack was installed before the `Loki` data source was added to `monitoring/values.yaml`, run its `helm upgrade --install monitoring ...` command again.
+
+To remove the logs stack (the Loki volume is kept after an uninstall, so delete it too):
+
+```bash
+helm uninstall alloy -n monitoring
+helm uninstall loki -n monitoring
+kubectl -n monitoring delete pvc -l app.kubernetes.io/instance=loki
+```
