@@ -2,6 +2,7 @@
 
 `items-api` is an Express API that stores items in PostgreSQL. It runs on a local Kubernetes cluster (kind) created by Terraform, is delivered by GitHub Actions and is watched by Prometheus, Grafana, Alertmanager and Loki. The names used below are the ones in the **Conventions** section of the `README.md`.
 
+
 ## Runtime
 
 ![Runtime architecture of items-api on the kind cluster devops](images/architecture-runtime.png)
