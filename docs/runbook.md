@@ -28,7 +28,7 @@ kubectl -n monitoring port-forward svc/monitoring-grafana 3001:80
 kubectl -n $NS port-forward svc/items-api 8080:80
 ```
 
-Prometheus alerts are on http://localhost:9090/alerts, Grafana on http://localhost:3001 (dashboard `Items API`), the API on http://localhost:8080. The Grafana password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d`.
+Prometheus alerts are on http://localhost:9090/alerts (type `ItemsApi` in the search box to see only ours: it matches alert names, so `items-api` finds nothing), Grafana on http://localhost:3001 (dashboard `Items API`), the API on http://localhost:8080. The Grafana password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d`.
 
 First look, whatever the alert:
 
@@ -70,6 +70,12 @@ The CI already rolls back by itself when the smoke test fails after a deploy to 
 
    ```bash
    kubectl -n $NS logs -l app=items-api --since=15m --prefix --tail=-1 | grep '"level":"error"' | tail -20
+   ```
+
+   `kubectl logs` only reads the pods that still exist: after a rollback, the pods of the bad version are gone, and their logs with them. Loki keeps them. In Grafana, **Explore**, data source **Loki** (set `namespace` to the one in the alert):
+
+   ```logql
+   {namespace="prod", app="items-api"} | json | level="error"
    ```
 
 3. Check whether a deployment matches the start of the errors. In `prod`, the CI writes the commit in `CHANGE-CAUSE` (`deploy <sha>`):
