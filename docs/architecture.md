@@ -28,7 +28,7 @@ Serves `/items`, the probes `/health` and `/ready`, and `/metrics`. It creates t
 
 ### Container image
 
-A multi-stage `Dockerfile` on `node:22-alpine`: production dependencies only, npm removed, running as uid 1000. Small and without a shell tool chain, it gives Trivy little to report and runs under the restricted security settings of the Deployment (non-root, read-only root file system, no capabilities).
+A multi-stage `Dockerfile` on `node:22.24.0-alpine3.25`: production dependencies only, npm removed, running as uid 1000. Small and without a shell tool chain, it gives Trivy little to report and runs under the restricted security settings of the Deployment (non-root, read-only root file system, no capabilities).
 
 ### PostgreSQL
 
