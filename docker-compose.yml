@@ -1,7 +1,7 @@
 services:
   db:
-    build: ./db
-    image: items-db:local
+    # Same image as Kubernetes; the API creates the items table itself
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
