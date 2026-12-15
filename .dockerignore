@@ -16,7 +16,6 @@ docs
 infra
 k8s
 monitoring
-db
 *.md
 Dockerfile*
 .dockerignore

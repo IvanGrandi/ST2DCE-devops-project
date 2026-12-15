@@ -1,14 +1,54 @@
 # ST2DCE DevOps project
 
-An Express API that stores items in PostgreSQL, built and operated with a full DevOps toolchain: CI/CD with GitHub Actions, containers, Kubernetes, Terraform, Prometheus, Grafana and Loki.
+- **GitHub repository:** https://github.com/IvanGrandi/ST2DCE-devops-project
+- **Video demo:** [OneDrive](https://1drv.ms/v/c/e15829d2931eea26/IQDgYp7Xk0iRSasH1ojUTEUtAQ81rfONSBrD4l7rI32lAT4?e=4HQeiH) (if it does not open: [Google Drive](https://drive.google.com/file/d/132K4kGq7oWOlTym8HxB7Cx3x-Z6J0Tzj/view?usp=sharing))
 
-> Work in progress. The full documentation (architecture diagram, how to deploy, how to destroy) will be added during the project.
+An Express API that stores items in PostgreSQL, built and operated with a full DevOps toolchain: CI/CD with GitHub Actions, containers, Kubernetes, Terraform, Prometheus, Grafana and Loki.
 
 ## Team
 
 - Ivan Grandi
 - Christopher Dubois
 - Antoine Cortial
+
+## Contributions
+
+**Ivan Grandi** set up the repository from the labs, with the branch protection and the Git workflow, and contributed on the development of the delivery chain: the CI pipeline (lint, unit tests, Trivy scans of the code and the image, push to GHCR tagged with the commit SHA), the Terraform code for the kind cluster and its namespaces with the workflow that runs `validate` and `plan`, and the deploy job that updates `prod` from the self-hosted runner, runs a smoke test and rolls back on failure. He installed Prometheus and Grafana, wrote the ServiceMonitor and built the `Items API` dashboard. During the incident he was the responder: he found the cause with the runbook and Loki, rolled back, fixed the bug through a pull request and wrote the incident timeline.
+
+**Christopher Dubois** wrote the Kubernetes manifests with Kustomize: the API Deployment with its probes, resources and rolling update, the Services, the ConfigMap, the PostgreSQL StatefulSet and the `dev` and `prod` overlays. He built the ephemeral environment created for each pull request and destroyed when it closes (Terraform in `infra/preview` and the `preview.yml` workflow). On the observability side he wrote the Prometheus alert rules, the SLOs with the error budget panel, and the runbook. He drew the architecture diagrams. For the incident he injected the fault through a normal pull request and wrote the blameless postmortem.
+
+**Antoine Cortial** connected the API to PostgreSQL: the `/items` routes, the database layer, the JSON logger and the first database schema. He wrote the first Dockerfiles, the Docker Compose stack and the `.dockerignore`. He set up the centralized logs with Loki and Grafana Alloy and documented the LogQL queries.
+
+## GenAI usage
+
+We used Claude (Anthropic), mostly through Claude Code, as an assistant during the project:
+
+- Styling: rewording and shortening the documentation, fixing grammar and spelling.
+- Debugging: reading errors from the pipeline, Kubernetes, Helm and Terraform and finding their cause.
+- Suggestions: comparing tools and design options before choosing one.
+- Code review: checking our changes before merging them.
+
+## Architecture
+
+![Runtime architecture of items-api on the kind cluster devops](docs/images/architecture-runtime.png)
+
+![Delivery pipeline of items-api, from pull request to the kind cluster devops](docs/images/architecture-delivery.png)
+
+Terraform creates a local Kubernetes cluster (kind) with the namespaces `dev`, `prod` and `monitoring`. GitHub Actions tests and scans every pull request, creates a preview environment `pr-<number>` for it, and on `main` pushes the image to GHCR and deploys it to `prod` through a self-hosted runner. Prometheus, Grafana, Alertmanager and Loki watch the API. Each component is described in [docs/architecture.md](docs/architecture.md).
+
+## Prerequisites
+
+| Tool | Version tested | Needed for |
+|---|---|---|
+| Git and Git Bash | 2.51 | All commands are bash: on Windows, run them in Git Bash, not PowerShell (`openssl` comes with Git Bash) |
+| Node.js | 22 | Running the API without Docker |
+| Docker (Docker Desktop on Windows) | 28.5 | Docker Compose, image builds, kind |
+| kind | 0.33 | The Kubernetes cluster |
+| Terraform | 1.17 (at least 1.6) | The cluster, the namespaces and the preview environments |
+| kubectl | 1.34 | Deploying and checking the app |
+| Helm | 4.3 | The monitoring and logs stacks |
+
+The cluster with the monitoring and logs stacks uses about 3 GB of memory: give Docker at least 4 GB.
 
 ## Run locally
 
@@ -63,7 +103,7 @@ docker compose down -v
 
 ## Run on Kubernetes
 
-Requires Docker, kind, Terraform, kubectl and Helm. Commands run from the repository root. They are bash commands: on Windows, run them in Git Bash, not PowerShell.
+Requires Docker, kind, Terraform, kubectl and Helm (see [Prerequisites](#prerequisites)). Commands run from the repository root. They are bash commands: on Windows, run them in Git Bash, not PowerShell.
 
 ### Create the cluster
 
@@ -123,6 +163,14 @@ After a code change, rebuild, load the image again and run `kubectl -n dev rollo
 kubectl -n prod rollout history deployment/items-api
 ```
 
+To set up `prod` on a new machine, once, after creating the cluster:
+
+1. In the repository settings (Secrets and variables → Actions), add `POSTGRES_PASSWORD` (a new strong password) and `GHCR_TOKEN` (a classic personal access token with only `read:packages`: GHCR refuses fine-grained tokens).
+2. In Settings → Actions → Runners, add a self-hosted runner on the machine that runs the cluster, with the label `kind`.
+3. Start it from your own session with `./run.cmd` (Windows) or `./run.sh`, not as a service: it needs your `~/.kube/config` and Docker. Jobs wait in the queue while it is off.
+
+The next merge into `main` deploys `prod`.
+
 ### Destroy
 
 ```bash
@@ -130,6 +178,21 @@ cd infra
 terraform destroy
 cd ..
 ```
+
+## Hybrid and multi-cloud
+
+Most of the design already works on any Kubernetes cluster: the image is in a registry every cluster can pull from, the manifests are plain Kustomize with nothing specific to kind, and the app gets its database settings from environment variables. Running it on several clouds, or on a cloud and on premises, changes these parts:
+
+| Layer | Today | Hybrid or multi-cloud |
+|---|---|---|
+| Clusters | One kind cluster from `infra/` | One Terraform root per cluster: a managed cluster (EKS, GKE or AKS) replaces `kind_cluster`, the namespaces stay the same. A kind or on-premises cluster can keep `dev` and the previews while `prod` runs in the cloud |
+| Terraform state | Local file | A remote backend with locking (S3, GCS or Azure Blob), so the pipeline and the team share it |
+| Deployment | `deploy` job on a self-hosted runner | The same job runs once per cluster (a matrix over the kube contexts) with cloud credentials from OIDC, and deploys the same image SHA everywhere. A GitOps tool (Argo CD, Flux) in each cluster can replace it |
+| Configuration | Overlays `dev` and `prod` | One overlay per cluster for what differs: replicas, storage class, Ingress or load balancer |
+| Traffic | `kubectl port-forward` | An Ingress per cluster behind a global DNS or load balancer with health checks, which sends users to a healthy cluster |
+| Database | One PostgreSQL StatefulSet per namespace | The hardest part: a managed database (RDS, Cloud SQL) with a replica in the second cloud, or one primary reached over a VPN. Only the `PG*` settings and the Secret change |
+| Secrets | Created by command | A secrets manager (Vault or the cloud's) synced into each cluster, for example with External Secrets |
+| Observability | One Prometheus and one Loki | One Prometheus and one Alloy per cluster with a `cluster` label, sending to a shared store (Thanos or Mimir, one Loki), so the same dashboard and alerts cover every cluster |
 
 ## Conventions
 
@@ -140,7 +203,7 @@ Everyone uses these names, so each part of the project can be built in parallel.
 | Item | Value |
 |---|---|
 | Application | Express API on Node.js 22, name `items-api`, port `3000` |
-| Database | PostgreSQL, image `postgres:16-alpine` (exact version pinned later) |
+| Database | PostgreSQL, image `postgres:16.16-alpine` |
 | Database name and user | `items` |
 
 ```sql
@@ -158,6 +221,7 @@ CREATE TABLE IF NOT EXISTS items (
 | `GET /ready` | Readiness: the database answers |
 | `GET /metrics` | Prometheus metrics |
 | `GET /items`, `POST /items` | List and create items (body `{"name": "..."}`) |
+| `GET /items/:id`, `DELETE /items/:id` | Read and delete one item |
 | `GET /slow`, `GET /error` | Test endpoints for the latency and error rate alerts |
 
 The app reads the database settings from `PGHOST` (`postgres`), `PGPORT` (`5432`), `PGDATABASE` (`items`), `PGUSER` (`items`) and `PGPASSWORD`. The password comes from the Secret `postgres-secret` (key `password`) and is never written in a committed file.
