@@ -1,5 +1,8 @@
 # ST2DCE DevOps project
 
+- **GitHub repository:** https://github.com/IvanGrandi/ST2DCE-devops-project
+- **Video demo:** [OneDrive](https://1drv.ms/v/c/e15829d2931eea26/IQDgYp7Xk0iRSasH1ojUTEUtAQ81rfONSBrD4l7rI32lAT4?e=4HQeiH) (if it does not open: [Google Drive](https://drive.google.com/file/d/132K4kGq7oWOlTym8HxB7Cx3x-Z6J0Tzj/view?usp=sharing))
+
 An Express API that stores items in PostgreSQL, built and operated with a full DevOps toolchain: CI/CD with GitHub Actions, containers, Kubernetes, Terraform, Prometheus, Grafana and Loki.
 
 ## Team
@@ -7,6 +10,23 @@ An Express API that stores items in PostgreSQL, built and operated with a full D
 - Ivan Grandi
 - Christopher Dubois
 - Antoine Cortial
+
+## Contributions
+
+**Ivan Grandi** set up the repository from the labs, with the branch protection and the Git workflow, and built most of the delivery chain: the CI pipeline (lint, unit tests, Trivy scans of the code and the image, push to GHCR tagged with the commit SHA), the Terraform code for the kind cluster and its namespaces with the workflow that runs `validate` and `plan`, and the deploy job that updates `prod` from the self-hosted runner, runs a smoke test and rolls back on failure. He installed Prometheus and Grafana, wrote the ServiceMonitor and built the `Items API` dashboard. During the incident he was the responder: he found the cause with the runbook and Loki, rolled back, fixed the bug through a pull request and wrote the incident timeline.
+
+**Christopher Dubois** wrote the Kubernetes manifests with Kustomize: the API Deployment with its probes, resources and rolling update, the Services, the ConfigMap, the PostgreSQL StatefulSet and the `dev` and `prod` overlays. He built the ephemeral environment created for each pull request and destroyed when it closes (Terraform in `infra/preview` and the `preview.yml` workflow). On the observability side he wrote the Prometheus alert rules, the SLOs with the error budget panel, and the runbook. He drew the architecture diagrams. For the incident he injected the fault through a normal pull request and wrote the blameless postmortem.
+
+**Antoine Cortial** connected the API to PostgreSQL: the `/items` routes, the database layer, the JSON logger and the first database schema. He wrote the first Dockerfiles, the Docker Compose stack and the `.dockerignore`. He set up the centralized logs with Loki and Grafana Alloy and documented the LogQL queries.
+
+## GenAI usage
+
+We used Claude (Anthropic), mostly through Claude Code, as an assistant during the project:
+
+- Styling: rewording and shortening the documentation, fixing grammar and spelling.
+- Debugging: reading errors from the pipeline, Kubernetes, Helm and Terraform and finding their cause.
+- Suggestions: comparing tools and design options before choosing one.
+- Code review: checking our changes before merging them.
 
 ## Architecture
 
